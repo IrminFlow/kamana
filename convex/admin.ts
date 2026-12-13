@@ -1,6 +1,5 @@
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type QueryCtx } from "./_generated/server";
-import type { Doc } from "./_generated/dataModel";
 import { EMAIL_RE, MSG, clean, normalizeIndianMobile } from "./lib";
 import { CATEGORIES, STATUS_LABELS, newTicket, resend } from "./grievances";
 
@@ -28,7 +27,6 @@ async function requireAdmin(ctx: QueryCtx): Promise<string> {
   return email;
 }
 
-const SCAN = 2000;
 const PAGE = 100;
 
 function matches(text: string, q: string) {
@@ -40,44 +38,52 @@ export const me = query({
   handler: async (ctx) => ({ email: await requireAdmin(ctx) }),
 });
 
+// One bounded page per query keeps counts within the database read limits.
 export const stats = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { table: v.union(v.literal("profiles"), v.literal("grievances")), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { table, cursor }) => {
     await requireAdmin(ctx);
-    const profiles = await ctx.db.query("profiles").take(10000);
-    const grievances = await ctx.db.query("grievances").take(10000);
-    const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+    const opts = { numItems: 500, cursor };
+    if (table === "profiles") {
+      const { page, isDone, continueCursor } = await ctx.db.query("profiles").paginate(opts);
+      const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+      return {
+        cursor: isDone ? null : continueCursor,
+        counts: {
+          profiles: page.length,
+          published: page.filter((p) => p.status === "published").length,
+          hidden: page.filter((p) => p.status === "hidden").length,
+          newThisWeek: page.filter((p) => p.createdAt > weekAgo).length,
+        },
+      };
+    }
+    const { page, isDone, continueCursor } = await ctx.db.query("grievances").paginate(opts);
     return {
-      profiles: profiles.length,
-      published: profiles.filter((p) => p.status === "published").length,
-      hidden: profiles.filter((p) => p.status === "hidden").length,
-      newThisWeek: profiles.filter((p) => p.createdAt > weekAgo).length,
-      complaints: grievances.length,
-      open: grievances.filter((g) => g.status === "received" || g.status === "in_review").length,
+      cursor: isDone ? null : continueCursor,
+      counts: {
+        complaints: page.length,
+        open: page.filter((g) => g.status === "received" || g.status === "in_review").length,
+      },
     };
   },
 });
 
+const listArgs = { q: v.string(), cursor: v.optional(v.union(v.string(), v.null())) };
+
 export const profiles = query({
   args: {
     status: v.union(v.literal("all"), v.literal("published"), v.literal("hidden")),
-    q: v.string(),
+    ...listArgs,
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const q = clean(args.q, 100).toLowerCase();
-    const rows = await ctx.db.query("profiles").order("desc").take(SCAN);
-    const out: Doc<"profiles">[] = [];
-    for (const p of rows) {
-      if (args.status !== "all" && p.status !== args.status) continue;
-      if (q) {
-        const hay = [p.name, p.phone, p.email, p.state, p.city, p.pincode, p.trade, p.jobProfile].join(" ");
-        if (!matches(hay, q)) continue;
-      }
-      out.push(p);
-      if (out.length >= PAGE) break;
-    }
-    return out;
+    const rows = await ctx.db.query("profiles").order("desc").paginate({ numItems: PAGE, cursor: args.cursor ?? null });
+    const page = rows.page.filter((p) =>
+      (args.status === "all" || p.status === args.status) &&
+      (!q || matches([p.name, p.phone, p.email, p.state, p.city, p.pincode, p.trade, p.jobProfile].join(" "), q))
+    );
+    return { page, cursor: rows.isDone ? null : rows.continueCursor };
   },
 });
 
@@ -106,20 +112,17 @@ const grievanceStatus = v.union(
 );
 
 export const grievances = query({
-  args: { status: v.union(v.literal("all"), v.literal("open"), grievanceStatus), q: v.string() },
+  args: { status: v.union(v.literal("all"), v.literal("open"), grievanceStatus), ...listArgs },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const q = clean(args.q, 100).toLowerCase();
-    const rows = await ctx.db.query("grievances").order("desc").take(SCAN);
-    const out: Doc<"grievances">[] = [];
-    for (const g of rows) {
-      if (args.status === "open" && g.status !== "received" && g.status !== "in_review") continue;
-      if (args.status !== "all" && args.status !== "open" && g.status !== args.status) continue;
-      if (q && !matches([g.ticket, g.name, g.email, g.phone, g.category, g.details].join(" "), q)) continue;
-      out.push(g);
-      if (out.length >= PAGE) break;
-    }
-    return out;
+    const rows = await ctx.db.query("grievances").order("desc").paginate({ numItems: PAGE, cursor: args.cursor ?? null });
+    const page = rows.page.filter((g) => {
+      if (args.status === "open" && g.status !== "received" && g.status !== "in_review") return false;
+      if (args.status !== "all" && args.status !== "open" && g.status !== args.status) return false;
+      return !q || matches([g.ticket, g.name, g.email, g.phone, g.category, g.details].join(" "), q);
+    });
+    return { page, cursor: rows.isDone ? null : rows.continueCursor };
   },
 });
 
@@ -133,7 +136,10 @@ export const updateGrievance = mutation({
     await ctx.db.patch(args.id, { status: args.status, resolutionNote: note || undefined, updatedAt: Date.now() });
 
     const changed = g.status !== args.status || (g.resolutionNote ?? "") !== note;
-    if (args.notify && changed && process.env.RESEND_API_KEY && process.env.MAIL_FROM) {
+    if (args.notify && changed) {
+      if (!process.env.RESEND_API_KEY || !process.env.MAIL_FROM) {
+        throw new ConvexError("Email is unavailable. Uncheck Email the complainant to save without sending.");
+      }
       const site = process.env.SITE_URL ?? "https://kamana.in";
       await resend.sendEmail(ctx, {
         from: process.env.MAIL_FROM,
@@ -182,7 +188,7 @@ export const saveProfile = mutation({
     const email = clean(f.email, 254).toLowerCase();
     const state = clean(f.state, 100);
     const city = clean(f.city, 100);
-    const pincode = clean(f.pincode, 6);
+    const pincode = clean(f.pincode, 7);
     const trade = clean(f.trade, 100);
     const jobProfile = clean(f.jobProfile, 120);
     if (!name) throw new ConvexError("Name is required.");
@@ -217,7 +223,10 @@ export const saveProfile = mutation({
     if (id) {
       const existing = await ctx.db.get(id);
       if (!existing) throw new ConvexError("Profile not found.");
-      await ctx.db.replace(id, { ...doc, createdAt: existing.createdAt });
+      await ctx.db.replace(id, {
+        ...doc, createdAt: existing.createdAt,
+        contactConsentAt: existing.phone === doc.phone && existing.email === doc.email ? existing.contactConsentAt : undefined,
+      });
       return id;
     }
     return await ctx.db.insert("profiles", { ...doc, createdAt: Date.now() });

@@ -16,6 +16,9 @@ document.querySelector<HTMLInputElement>('.track-form [name="ticket"]')!.value =
 
 const NOT_FOUND =
   '<p>We could not find that reference. Check it and try again, or email <a href="mailto:info@kamana.in">info@kamana.in</a>.</p>';
+const receipt = params.get("new") === "1" && /^KAM-[A-Z0-9]{12}$/i.test(ticket)
+  ? `<p class="notice">Keep this complaint reference number: <strong>${escapeHtml(ticket)}</strong></p>`
+  : "";
 const STATUS_CLASS = { received: "", in_review: "", resolved: " approved", rejected: " rejected" };
 
 async function render() {
@@ -24,11 +27,11 @@ async function render() {
   try {
     t = await convexQuery<Ticket>("grievances:track", { ticket });
   } catch {
-    out.innerHTML = '<p>We could not check the status right now. Please try again shortly.</p>';
+    out.innerHTML = receipt + '<p>We could not check the status right now. Please try again shortly.</p>';
     return;
   }
   if (!t) {
-    out.innerHTML = NOT_FOUND;
+    out.innerHTML = receipt + NOT_FOUND;
     return;
   }
   const date = new Date(t.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });

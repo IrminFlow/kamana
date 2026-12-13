@@ -1,4 +1,4 @@
-import { bilingual } from "./messages";
+import { bilingual, firebaseMessage } from "./messages";
 import { postJson, type ApiResult } from "./http";
 import type { ConfirmationResult } from "firebase/auth";
 
@@ -39,42 +39,51 @@ export function setupOtpForm(
     }
     message.dataset.state = result.ok ? "ok" : "error";
   };
-  const wait = () => {
-    message.textContent = bilingual("Please wait…");
-    message.dataset.state = "";
-  };
+  let busy = false;
+  function setBusy(value: boolean) {
+    busy = value;
+    send.disabled = value;
+    if (submitButton) submitButton.disabled = value;
+    // Read-only controls still participate in FormData on submit.
+    phone.readOnly = code.readOnly = value;
+    if (value) {
+      message.textContent = bilingual("Please wait…");
+      message.dataset.state = "";
+    }
+  }
+
+  function resetVerification() {
+    confirmation = undefined;
+    verifiedToken = undefined;
+    devMode = false;
+    sentTo = "";
+    code.value = "";
+  }
 
   send.addEventListener("click", async () => {
-    if (!phone.reportValidity()) return;
-    // Forget any earlier code, and remember the number this code is for even if the field
-    // is edited while we wait.
+    if (busy || !phone.reportValidity()) return;
     const requestedPhone = phone.value;
-    confirmation = undefined;
-    sentTo = "";
-    verifiedToken = undefined;
-    send.disabled = true;
-    wait();
-    const result = await postJson("/api/send-otp", { phone: requestedPhone, purpose });
-    if (result.ok && typeof result.phone === "string") {
-      devMode = result.dev === true;
+    setBusy(true);
+    try {
+      const result = await postJson("/api/send-otp", { phone: requestedPhone, purpose });
+      if (!result.ok) return show(result);
+      if (typeof result.phone !== "string") return show({ ok: false });
+      // A refused resend (e.g. the one-minute limit) leaves the previous code usable.
+      const dev = result.dev === true;
+      const next = dev ? undefined : await (await import("./firebase")).sendSms(result.phone);
+      if (phone.value !== requestedPhone) return resetVerification();
+      resetVerification();
+      confirmation = next;
       sentTo = requestedPhone;
-      if (!devMode) {
-        try {
-          const firebase = await import("./firebase");
-          confirmation = await firebase.sendSms(result.phone);
-        } catch (err) {
-          const { firebaseMessage } = await import("./firebase");
-          show({ ok: false, message: firebaseMessage(err) });
-          send.disabled = false;
-          return;
-        }
-      }
+      devMode = dev;
+      show({ ...result, message: "A verification code has been sent by SMS." });
+    } catch (err) {
+      show({ ok: false, message: firebaseMessage(err) });
+    } finally {
+      setBusy(false);
     }
-    show(result);
-    send.disabled = false;
   });
 
-  /** Turns the typed code into an ID token, or an error message. */
   async function token(): Promise<{ ok: true; idToken: string } | { ok: false; message: string }> {
     const typed = code.value.trim();
     if (phone.value !== sentTo || (!devMode && !confirmation)) {
@@ -87,32 +96,32 @@ export function setupOtpForm(
       verifiedToken = await confirmCode(confirmation!, typed);
       return { ok: true, idToken: verifiedToken };
     } catch (err) {
-      const { firebaseMessage } = await import("./firebase");
       return { ok: false, message: firebaseMessage(err) };
     }
   }
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (form.dataset.otpSubmitting === "true") return;
-    form.dataset.otpSubmitting = "true";
-    if (submitButton) submitButton.disabled = true;
-    wait();
-    const t = await token();
-    const result = t.ok ? await submit(t.idToken) : t;
-    if (result.ok) return onSuccess(result);
-    // The server rejected the sign-in itself: start over with a fresh code.
-    if (t.ok && (result.message === "Request a code for this number, then enter it here." ||
-        result.message === "Verification could not be completed. Please try again.")) {
-      verifiedToken = undefined;
-      confirmation = undefined;
+    if (busy) return;
+    setBusy(true);
+    try {
+      const t = await token();
+      const result = t.ok ? await submit(t.idToken) : t;
+      if (result.ok) return onSuccess(result);
+      if (result.message === "Request a code for this number, then enter it here." ||
+          result.message === "Verification could not be completed. Please try again.") {
+        resetVerification();
+      }
+      show(result);
+    } catch {
+      show({ ok: false, message: "Could not connect. Please try again." });
+    } finally {
+      setBusy(false);
     }
-    show(result);
-    delete form.dataset.otpSubmitting;
-    if (submitButton) submitButton.disabled = false;
     code.focus();
   });
 
+  phone.addEventListener("input", resetVerification);
   [phone, code].forEach((input) =>
     input.addEventListener("input", () => {
       message.textContent = "";

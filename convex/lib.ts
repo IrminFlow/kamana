@@ -6,7 +6,6 @@ import { components } from "./_generated/api";
  * these strings in sync with `web/src/messages.ts`.
  */
 export const MSG = {
-  sent: "A verification code has been sent by SMS.",
   verified: "Mobile number verified.",
   waitMinute: "Please wait a minute before requesting another code.",
   tooManyCodes: "Too many code requests. Please try again later.",
@@ -55,6 +54,7 @@ export async function hashKey(kind: string, value: string): Promise<string> {
 
 /** Accepts common Indian formats and returns E.164 (+91XXXXXXXXXX), or null. */
 export function normalizeIndianMobile(input: string): string | null {
+  if (!/^\+?[0-9 ()-]+$/.test(input.trim())) return null;
   let digits = input.replace(/\D/g, "");
   if (digits.length === 12 && digits.startsWith("91")) digits = digits.slice(2);
   else if (digits.length === 11 && digits.startsWith("0")) digits = digits.slice(1);

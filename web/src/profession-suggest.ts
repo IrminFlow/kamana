@@ -50,6 +50,7 @@ function rank(item: Item, query: string): { score: number; alias?: string } | nu
   if (startsAWord(value, query)) return { score: 1 };
   const alias = item.aliases.find((a) => startsAWord(a, query));
   if (alias) return { score: 2, alias };
+  if (query.length < 3) return null;
   if (value.includes(query)) return { score: 3 };
   const inside = item.aliases.find((a) => normalize(a).includes(query));
   return inside ? { score: 3, alias: inside } : null;
@@ -107,6 +108,7 @@ function attach(input: HTMLInputElement, catalog: Item[]) {
     });
   };
   const render = () => {
+    input.removeAttribute("aria-activedescendant");
     shown = suggestions(catalog, input.value);
     if (!shown.length) return close();
     list.replaceChildren(
@@ -140,6 +142,7 @@ function attach(input: HTMLInputElement, catalog: Item[]) {
 
   input.addEventListener("input", render);
   input.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
     if (list.hidden) {
       if (e.key === "ArrowDown" && input.value) render();
       return;

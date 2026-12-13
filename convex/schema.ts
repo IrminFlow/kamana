@@ -15,6 +15,7 @@ export default defineSchema({
     jobProfile: v.string(),
     experience: v.optional(v.string()), // work experience, e.g. "2 years"
     expectedSalary: v.optional(v.string()),
+    contactConsentAt: v.optional(v.number()),
     specialisation: v.optional(v.string()),
     status: v.union(v.literal("published"), v.literal("hidden")),
     createdAt: v.number(),
@@ -29,6 +30,7 @@ export default defineSchema({
   })
     .index("by_phone", ["phone"])
     .index("by_created_at", ["createdAt"])
+    .index("by_state", ["search.state"])
     .index("by_state_city", ["search.state", "search.city"])
     .index("by_state_pincode", ["search.state", "pincode"]),
 

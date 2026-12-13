@@ -43,7 +43,7 @@
     if (!stateSelect || !citySelect) return;
     const params = new URLSearchParams(location.search);
     const stateWanted = params.get("state") || "";
-    const cityWanted = params.get("city") || "";
+    const cityWanted = params.get("location_mode") === "pincode" ? "__PIN__" : params.get("city") || "";
     // Each form sets its own prompts: data-placeholder (no state yet) and data-placeholder-ready.
     const statePrompt = stateSelect.dataset.placeholder || "Choose a state / राज्य चुनें";
     const cityPrompt = citySelect.dataset.placeholder || "Choose a state first / पहले राज्य चुनें";
@@ -59,16 +59,21 @@
     const cityOtherWrap = form.querySelector("[data-city-other-wrap]");
     const pinWrap = form.querySelector("[data-pincode-wrap]");
     const show = (element, yes) => { if (element) element.classList.toggle("show", !!yes); };
-    const stateChanged = () => {
+    const stateChanged = (initial = false) => {
       const value = stateSelect.value;
       show(stateOther, value === "__OTHER_STATE__");
+      stateOtherInput.disabled = value !== "__OTHER_STATE__";
       stateOtherInput.required = value === "__OTHER_STATE__";
       const options = states[value] || [];
-      citySelect.replaceChildren(new Option(options.length ? cityPromptReady : cityPrompt, ""));
+      citySelect.replaceChildren(new Option(value ? cityPromptReady : cityPrompt, ""));
       options.forEach(city => citySelect.add(new Option(city, city)));
       if (value) { citySelect.add(new Option("Search by PIN code / पिन कोड से खोजें", "__PIN__")); citySelect.add(new Option(OTHER, "__OTHER__")); }
-      citySelect.value = cityWanted && options.includes(cityWanted) ? cityWanted : "";
-      if ((cityWanted === "__OTHER__" || cityWanted === "__PIN__") && value) citySelect.value = cityWanted;
+      if (initial && value && (options.includes(cityWanted) || cityWanted === "__OTHER__" || cityWanted === "__PIN__")) {
+        citySelect.value = cityWanted;
+      }
+      if (!initial) {
+        for (const wrap of [cityOtherWrap, pinWrap]) if (wrap) wrap.querySelector("input").value = "";
+      }
       locationChanged();
     };
     const locationChanged = () => {
@@ -78,13 +83,13 @@
       show(pinWrap, isPin);
       const cityOtherInput = cityOtherWrap && cityOtherWrap.querySelector("input");
       const pinInput = pinWrap && pinWrap.querySelector("input");
-      if (cityOtherInput) cityOtherInput.required = isOther;
-      if (pinInput) pinInput.required = isPin;
+      if (cityOtherInput) { cityOtherInput.required = isOther; cityOtherInput.disabled = !isOther; }
+      if (pinInput) { pinInput.required = isPin; pinInput.disabled = !isPin; }
     };
-    stateSelect.addEventListener("change", stateChanged);
+    stateSelect.addEventListener("change", () => stateChanged());
     citySelect.addEventListener("change", locationChanged);
     if (stateWanted) stateSelect.value = stateWanted;
-    stateChanged();
+    stateChanged(true);
     const cityOtherValue = params.get("city_other");
     const pinValue = params.get("pincode");
     const stateOtherValue = params.get("state_other");

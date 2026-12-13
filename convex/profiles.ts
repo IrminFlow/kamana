@@ -1,5 +1,5 @@
-import { v } from "convex/values";
-import { action, internalMutation, internalQuery, query } from "./_generated/server";
+import { v, type Infer } from "convex/values";
+import { action, internalMutation, internalQuery, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { EMAIL_RE, MSG, assertServer, clean, fail, normalizeIndianMobile } from "./lib";
@@ -32,6 +32,7 @@ export const applicationFields = v.object({
   expected_salary: v.optional(v.string()),
   experience: v.optional(v.string()), // older form: this name held the expected salary
   description: v.optional(v.string()),
+  contact_consent: v.optional(v.string()),
   email: v.optional(v.string()),
   phone: v.string(),
 });
@@ -53,7 +54,7 @@ export function parseApplication(f: typeof applicationFields.type): { ok: true; 
   let pincode: string | undefined;
   if (f.city === BY_PIN) {
     locationMode = "pincode";
-    pincode = clean(f.pincode, 6);
+    pincode = clean(f.pincode, 7);
     if (!PIN_RE.test(pincode)) return fail("Please enter a valid 6-digit PIN code.");
   } else {
     city = f.city === OTHER_CITY ? clean(f.city_other, 100) : clean(f.city, 100);
@@ -94,16 +95,17 @@ export function parseApplication(f: typeof applicationFields.type): { ok: true; 
 /** Called by /api/profile: verifies the Firebase phone sign-in, then creates or replaces the profile for that phone. */
 export const submit = action({
   args: { secret: v.string(), ip: v.string(), idToken: v.string(), fields: applicationFields },
-  handler: async (ctx, args): Promise<{ ok: boolean; message: string; replaced?: boolean }> => {
+  handler: async (ctx, args): Promise<{ ok: boolean; message: string; replaced?: boolean; hidden?: boolean }> => {
     assertServer(args.secret);
     const parsed = parseApplication(args.fields);
     if (!parsed.ok) return parsed;
+    if (args.fields.contact_consent !== "yes") return fail("Please agree to display your contact details.");
 
     const verified = await verifyPhone(ctx, parsed.profile.phone, args.ip, args.idToken);
     if (!verified.ok) return verified;
 
-    const replaced: boolean = await ctx.runMutation(internal.profiles.upsert, { profile: parsed.profile });
-    return { ok: true, message: MSG.verified, replaced };
+    const saved = await ctx.runMutation(internal.profiles.upsert, { profile: parsed.profile });
+    return { ok: true, message: MSG.verified, ...saved };
   },
 });
 
@@ -133,7 +135,7 @@ export const existsByPhone = internalQuery({
  * One profile per phone: a new submission replaces the old details. The profile keeps its id,
  * its creation date and its visibility (a profile hidden by an admin stays hidden).
  * The form no longer asks for a specialisation, so an existing one is kept.
- * Returns true if a profile was replaced.
+ * Return the actual visibility for the confirmation page.
  */
 export const upsert = internalMutation({
   args: { profile: v.any() },
@@ -145,17 +147,18 @@ export const upsert = internalMutation({
       .collect();
     for (const old of duplicates) await ctx.db.delete(old._id);
     if (!current) {
-      await ctx.db.insert("profiles", { ...profile, status: "published", createdAt: now, updatedAt: now });
-      return false;
+      await ctx.db.insert("profiles", { ...profile, contactConsentAt: now, status: "published", createdAt: now, updatedAt: now });
+      return { replaced: false, hidden: false };
     }
     await ctx.db.replace(current._id, {
       ...profile,
+      contactConsentAt: now,
       specialisation: profile.specialisation ?? current.specialisation,
       status: current.status,
       createdAt: current.createdAt,
       updatedAt: now,
     });
-    return true;
+    return { replaced: true, hidden: current.status === "hidden" };
   },
 });
 
@@ -168,61 +171,75 @@ export const deleteByPhone = internalMutation({
   },
 });
 
-/** Public search used by /search. Only returns published profiles and only the public fields. */
+const filters = {
+  state: v.string(),
+  city: v.optional(v.string()),
+  pincode: v.optional(v.string()),
+  trade: v.optional(v.string()), // older links: exact trade
+  job: v.optional(v.string()), // older links: exact job
+  profession: v.optional(v.string()), // the "Trade / Job Profile" box
+  related: v.optional(v.boolean()), // also return related jobs (used when nothing matches directly)
+};
+const searchArgs = v.object(filters);
+
+async function findProfiles(ctx: QueryCtx, args: Infer<typeof searchArgs>, cursor?: string | null) {
+  const empty = { results: [], cursor: null };
+  const state = lower(clean(args.state, 100));
+  if (!state) return empty;
+  const city = lower(clean(args.city, 100));
+  const pincode = clean(args.pincode, 7);
+  const trade = lower(clean(args.trade, 100));
+  const job = lower(clean(args.job, 120));
+  const profession = clean(args.profession, 120);
+  const related = args.related === true;
+
+  let q;
+  if (pincode) {
+    if (!PIN_RE.test(pincode)) return empty;
+    q = ctx.db.query("profiles").withIndex("by_state_pincode", (i) => i.eq("search.state", state).eq("pincode", pincode));
+  } else if (city) {
+    q = ctx.db.query("profiles").withIndex("by_state_city", (i) => i.eq("search.state", state).eq("search.city", city));
+  } else {
+    q = ctx.db.query("profiles").withIndex("by_state", (i) => i.eq("search.state", state));
+  }
+
+  const ordered = q.order("desc");
+  // New clients can continue a sparse search without one large database read.
+  const batch = cursor === undefined ? null : await ordered.paginate({ numItems: 250, cursor });
+  const results = [];
+  let scanned = 0;
+  for await (const p of batch?.page ?? ordered) {
+    if (++scanned > MAX_SCANNED) break;
+    if (p.status !== "published") continue;
+    if (trade && p.search.trade !== trade) continue;
+    if (job && p.search.job !== job) continue;
+    if (profession && !matchesProfession(p, profession, related)) continue;
+    results.push({
+      id: p._id,
+      name: p.name,
+      state: p.state,
+      city: p.city,
+      pincode: p.pincode,
+      trade: p.trade,
+      jobProfile: p.jobProfile,
+      experience: p.experience,
+      expectedSalary: p.expectedSalary,
+      specialisation: p.specialisation,
+      email: p.email,
+      phone: p.phone,
+    });
+    if (results.length >= MAX_RESULTS) break;
+  }
+  return { results, cursor: batch && !batch.isDone ? batch.continueCursor : null };
+}
+
+// Keep the array response for previously loaded pages.
 export const search = query({
-  args: {
-    state: v.string(),
-    city: v.optional(v.string()),
-    pincode: v.optional(v.string()),
-    trade: v.optional(v.string()), // older links: exact trade
-    job: v.optional(v.string()), // older links: exact job
-    profession: v.optional(v.string()), // the "Trade / Job Profile" box
-    related: v.optional(v.boolean()), // also return related jobs (used when nothing matches directly)
-  },
-  handler: async (ctx, args) => {
-    const state = lower(clean(args.state, 100));
-    if (!state) return [];
-    const city = lower(clean(args.city, 100));
-    const pincode = clean(args.pincode, 6);
-    const trade = lower(clean(args.trade, 100));
-    const job = lower(clean(args.job, 120));
-    const profession = clean(args.profession, 120);
-    const related = args.related === true;
+  args: filters,
+  handler: async (ctx, args) => (await findProfiles(ctx, args)).results,
+});
 
-    let q;
-    if (pincode) {
-      if (!PIN_RE.test(pincode)) return [];
-      q = ctx.db.query("profiles").withIndex("by_state_pincode", (i) => i.eq("search.state", state).eq("pincode", pincode));
-    } else if (city) {
-      q = ctx.db.query("profiles").withIndex("by_state_city", (i) => i.eq("search.state", state).eq("search.city", city));
-    } else {
-      q = ctx.db.query("profiles").withIndex("by_state_city", (i) => i.eq("search.state", state));
-    }
-
-    const results = [];
-    let scanned = 0;
-    for await (const p of q.order("desc")) {
-      if (++scanned > MAX_SCANNED) break;
-      if (p.status !== "published") continue;
-      if (trade && p.search.trade !== trade) continue;
-      if (job && p.search.job !== job) continue;
-      if (profession && !matchesProfession(p, profession, related)) continue;
-      results.push({
-        id: p._id,
-        name: p.name,
-        state: p.state,
-        city: p.city,
-        pincode: p.pincode,
-        trade: p.trade,
-        jobProfile: p.jobProfile,
-        experience: p.experience,
-        expectedSalary: p.expectedSalary,
-        specialisation: p.specialisation,
-        email: p.email,
-        phone: p.phone,
-      });
-      if (results.length >= MAX_RESULTS) break;
-    }
-    return results;
-  },
+export const searchPage = query({
+  args: { ...filters, cursor: v.union(v.string(), v.null()) },
+  handler: (ctx, { cursor, ...args }) => findProfiles(ctx, args, cursor),
 });

@@ -2,6 +2,6 @@
 if (!Element.prototype.replaceChildren) {
   Element.prototype.replaceChildren = function (this: Element, ...nodes: (Node | string)[]) {
     while (this.lastChild) this.removeChild(this.lastChild);
-    this.append(...nodes);
+    for (const node of nodes) this.appendChild(typeof node === "string" ? document.createTextNode(node) : node);
   };
 }

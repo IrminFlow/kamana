@@ -8,7 +8,7 @@
           <label>City / शहर<select data-city name="city" required data-placeholder="Where you want to work / जहाँ काम करना चाहते हो" data-placeholder-ready="Choose a city / शहर चुनें"><option value="">Where you want to work / जहाँ काम करना चाहते हो</option></select></label>
           <input type="hidden" name="location_mode" data-location-mode value="city">
           <label class="conditional" data-city-other-wrap>Enter city / शहर दर्ज करें<input name="city_other" maxlength="100" placeholder="Type your city / शहर लिखें"></label>
-          <label class="conditional" data-pincode-wrap>PIN code / पिन कोड<input name="pincode" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit PIN code / 6 अंकों का पिन कोड"></label>
+          <label class="conditional" data-pincode-wrap>PIN code / पिन कोड<input name="pincode" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" placeholder="6-digit PIN code / 6 अंकों का पिन कोड"></label>
           <label>Experience / अनुभव<input name="work_experience" maxlength="80" placeholder="e.g. 2 years / जैसे 2 वर्ष (optional / वैकल्पिक)"></label>
           <div class="profession-field">
             <label>Trade / Job Profile / काम या पेशा<input data-profession-search name="profession" maxlength="120" type="text" autocomplete="off" aria-autocomplete="list" aria-controls="apply-profession-suggestions" aria-expanded="false" aria-describedby="apply-profession-help" placeholder="e.g. Tailor, Driver / जैसे दर्जी, ड्राइवर" required></label>
@@ -23,6 +23,9 @@
               <button class="text-link" type="button" data-send-otp>Send OTP / OTP भेजें</button>
             </div>
           </div>
+          <label class="contact-consent wide"><input type="checkbox" name="contact_consent" value="yes" required>
+            <span>I agree to show my mobile number and any email I provide on my public profile. / मैं अपनी सार्वजनिक प्रोफ़ाइल पर अपना मोबाइल नंबर और दिया गया ईमेल दिखाने के लिए सहमत हूँ।</span>
+          </label>
           <div class="otp-submit-row wide">
             <label>OTP / ओटीपी<input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" data-otp-code placeholder="Enter OTP / ओटीपी दर्ज करें" required></label>
             <button class="button" type="submit">Submit / जमा करें <span>→</span></button>

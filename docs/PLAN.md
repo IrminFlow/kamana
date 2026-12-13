@@ -1,7 +1,6 @@
 # Kamana rebuild plan
 
-Goal: the same user-facing interface as the old kamana.in (pixel-identical CSS, markup and
-dropdown behaviour), on a new, lightweight backend.
+Kamana uses a multi-page website with bilingual application forms and a searchable directory.
 
 ## Stack
 
@@ -37,13 +36,14 @@ Vercel functions, which:
 | `/delete`          | New: delete your profile with mobile + OTP (uses existing form styles)  |
 | `/grievance`       | Complaint form → reference number `KAM-XXXXXXXXXXXX` + Resend email     |
 | `/grievance/track` | Status lookup by reference number                                       |
+| `/admin`           | Google sign-in, profiles, complaint review and totals |
 | `/privacy` `/terms` `/safety` | Static                                                       |
 
 ## Data model (Convex)
 
-- `profiles`: name, state, city, pincode, locationMode, trade, jobProfile, expectedSalary,
+- `profiles`: name, state, city, pincode, locationMode, trade, jobProfile, experience, expectedSalary, contactConsentAt,
   specialisation, email, phone (E.164, unique), status (`published` | `hidden`),
-  createdAt, updatedAt. Indexes: `by_phone`, `by_state_city`, `by_state_pincode`.
+  createdAt, updatedAt. Indexes include `by_created_at`, `by_state`, `by_phone`, `by_state_city`, `by_state_pincode`.
 - `grievances`: ticket, name, email, phone, category, profileUrl, details,
   status (`received` | `in_review` | `resolved` | `rejected`), resolutionNote, createdAt.
 - Rate limiter and Resend components keep their own tables.
@@ -63,7 +63,7 @@ Vercel functions, which:
 | Send OTP          | 1/min and 5/hour per phone · 10/hour per IP · 300/hour global |
 | Verify OTP        | 5 per 10 min per phone · 30/hour per IP (plus Firebase's own limits) |
 | Submit complaint  | 3/hour per IP · 3/hour per email · 100/hour global         |
-| Search            | Results capped at 60 per query                             |
+| Search            | Up to 60 displayed, scanning 250 records at a time                             |
 
 ## Environment variables
 

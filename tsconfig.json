@@ -11,5 +11,5 @@
     "isolatedModules": true,
     "allowJs": false
   },
-  "include": ["web/src", "api", "lib", "vite.config.ts"]
+  "include": ["web/src", "api", "lib", "vite.config.ts", "tests"]
 }

@@ -1,0 +1,6 @@
+.env*
+.convex/
+reference/
+docs/
+dist/
+node_modules/

@@ -13,6 +13,7 @@ setupOtpForm(
   "profile",
   (idToken) => postJson("/api/profile", { ...formFields(form), idToken }),
   (result) => {
-    location.href = result.replaced ? "/post/success?replaced=1" : "/post/success";
+    const suffix = result.hidden ? "?replaced=1&hidden=1" : result.replaced ? "?replaced=1" : "";
+    location.href = "/post/success" + suffix;
   },
 );

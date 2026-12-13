@@ -78,8 +78,21 @@ function row(label: string, value?: string, html = false) {
   return `<dt>${label}</dt><dd>${html ? value : escapeHtml(value)}</dd>`;
 }
 
+let statsVersion = 0;
 async function loadStats() {
-  const s = await convex<Record<string, number>>("query", "admin:stats", {});
+  const version = ++statsVersion;
+  const s: Record<string, number> = {};
+  type Counts = { counts: Record<string, number>; cursor: string | null };
+  await Promise.all(["profiles", "grievances"].map(async (table) => {
+    let cursor: string | null = null;
+    do {
+      const part: Counts = await convex<Counts>("query", "admin:stats", { table, cursor });
+      if (version !== statsVersion) return;
+      for (const [key, count] of Object.entries(part.counts)) s[key] = (s[key] ?? 0) + count;
+      cursor = part.cursor;
+    } while (cursor);
+  }));
+  if (version !== statsVersion) return;
   const tiles: [string, number][] = [
     ["Profiles", s.profiles],
     ["Published", s.published],
@@ -135,7 +148,7 @@ function grievanceCard(g: Grievance) {
     `</dl><p class="details">${escapeHtml(g.details)}</p></div>` +
     `<div class="review-actions"><span class="status${G_CLASS[g.status]}">${G_LABEL[g.status]}</span>` +
     `<select name="status" aria-label="Status">${options}</select>` +
-    `<textarea name="note" placeholder="Note shown on the tracking page" aria-label="Resolution note">${escapeHtml(g.resolutionNote)}</textarea>` +
+    `<textarea name="note" maxlength="2000" placeholder="Note shown on the tracking page" aria-label="Resolution note">${escapeHtml(g.resolutionNote)}</textarea>` +
     `<label><input type="checkbox" name="notify" checked> Email the complainant</label>` +
     `<button class="approve" data-act="save">Save</button>` +
     `<button class="reject" data-act="edit">Edit all fields</button>` +
@@ -164,7 +177,8 @@ function field(label: string, name: string, value = "", attrs = "", wide = false
   return `<label${wide ? ' class="wide"' : ""}>${label}<input name="${name}" value="${escapeHtml(value)}" ${attrs}></label>`;
 }
 function area(label: string, name: string, value = "") {
-  return `<label class="wide">${label}<textarea name="${name}">${escapeHtml(value)}</textarea></label>`;
+  const limit = name === "details" ? 4000 : name === "resolutionNote" ? 2000 : 1200;
+  return `<label class="wide">${label}<textarea name="${name}" maxlength="${limit}"${name === "details" ? " required" : ""}>${escapeHtml(value)}</textarea></label>`;
 }
 function select(label: string, name: string, value: string, choices: [string, string][]) {
   return (
@@ -179,7 +193,7 @@ function districtsFor(state: string) {
 }
 
 function profileForm(p?: Profile) {
-  const jobs = p?.trade && trades[p.trade] ? trades[p.trade] : Object.values(trades).flat();
+  const jobs = p?.trade && Array.isArray(trades[p.trade]) ? trades[p.trade] : Object.values(trades).flat();
   return (
     `<form class="form-card admin-edit" data-form="profile"${p ? ` data-id="${escapeHtml(p._id)}"` : ""}>` +
     `<h3>${p ? "Edit profile" : "New profile"}</h3><div class="form-grid">` +
@@ -225,9 +239,16 @@ function grievanceForm(g?: Grievance) {
 }
 
 async function openForm(kind: "profile" | "grievance", id: string | null, replace?: HTMLElement) {
+  const version = listVersion;
+  const editor = list.querySelector<HTMLFormElement>("form[data-form]");
+  if (editor) {
+    editor.querySelector<HTMLInputElement>("input")?.focus();
+    return;
+  }
   showError(errorBox, "");
   try {
     await loadLookups();
+    if (version !== listVersion || list.querySelector("form[data-form]")) return;
   } catch (err) {
     showError(errorBox, (err as Error).message);
     return;
@@ -250,7 +271,7 @@ list.addEventListener("input", (event) => {
   if (!form) return;
   if (input.name === "state") form.querySelector("#dl-cities")!.innerHTML = opts(districtsFor(input.value));
   if (input.name === "trade") {
-    const jobs = trades[input.value] ?? Object.values(trades).flat();
+    const jobs = Array.isArray(trades[input.value]) ? trades[input.value] : Object.values(trades).flat();
     form.querySelector("#dl-jobs")!.innerHTML = opts(jobs);
   }
 });
@@ -262,6 +283,7 @@ list.addEventListener("submit", async (event) => {
   const fields: Record<string, string> = {};
   new FormData(form).forEach((v, k) => (fields[k] = String(v)));
   const button = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  if (button.disabled) return;
   button.disabled = true;
   showError(errorBox, "");
   try {
@@ -280,27 +302,69 @@ list.addEventListener("submit", async (event) => {
 
 $("[data-new]").addEventListener("click", () => openForm(tab === "profiles" ? "profile" : "grievance", null));
 
-async function loadList() {
+let listVersion = 0;
+let nextPage: string | null = null;
+const more = $<HTMLButtonElement>("[data-more]");
+const newButton = $<HTMLButtonElement>("[data-new]");
+type Page = { page: (Profile | Grievance)[]; cursor: string | null };
+
+async function loadList(append = false) {
+  const version = ++listVersion;
+  const selected = tab;
+  const status = selected === "profiles" ? pStatus.value : gStatus.value;
+  const q = qInput.value;
+  if (!append) {
+    nextPage = null;
+    profileRows = [];
+    grievanceRows = [];
+    list.innerHTML = '<p class="privacy-note">Loading…</p>';
+  }
+  more.hidden = true;
+  newButton.disabled = true;
   showError(errorBox, "");
-  list.innerHTML = '<p class="privacy-note">Loading…</p>';
   try {
-    if (tab === "profiles") {
-      const rows = await convex<Profile[]>("query", "admin:profiles", { status: pStatus.value, q: qInput.value });
-      profileRows = rows;
-      list.innerHTML = rows.length ? rows.map(profileCard).join("") : '<div class="empty"><h3>No profiles</h3></div>';
+    let cursor = nextPage;
+    let rows: Page;
+    do {
+      rows = await convex<Page>("query", "admin:" + selected, { status, q, cursor });
+      if (version !== listVersion) return;
+      cursor = rows.cursor;
+    } while (!rows.page.length && cursor);
+    nextPage = cursor;
+    if (!append) list.innerHTML = "";
+    if (selected === "profiles") {
+      const profiles = rows.page as Profile[];
+      profileRows.push(...profiles);
+      list.insertAdjacentHTML("beforeend", profiles.map(profileCard).join(""));
     } else {
-      const rows = await convex<Grievance[]>("query", "admin:grievances", { status: gStatus.value, q: qInput.value });
-      grievanceRows = rows;
-      list.innerHTML = rows.length ? rows.map(grievanceCard).join("") : '<div class="empty"><h3>No complaints</h3></div>';
+      const complaints = rows.page as Grievance[];
+      grievanceRows.push(...complaints);
+      list.insertAdjacentHTML("beforeend", complaints.map(grievanceCard).join(""));
+    }
+    if (!append && !rows.page.length) {
+      list.innerHTML = '<div class="empty"><h3>No ' + (selected === "profiles" ? "profiles" : "complaints") + '</h3></div>';
     }
   } catch (err) {
-    list.innerHTML = "";
+    if (version !== listVersion) return;
+    if (!append) list.innerHTML = "";
     showError(errorBox, (err as Error).message);
+  } finally {
+    if (version === listVersion) {
+      more.hidden = !nextPage;
+      newButton.disabled = false;
+    }
   }
 }
 
+more.addEventListener("click", () => loadList(true));
+qInput.addEventListener("input", () => { more.hidden = true; });
+
 async function refresh() {
-  await Promise.all([loadStats().catch(() => {}), loadList()]);
+  const stats = loadStats();
+  const version = statsVersion;
+  await Promise.all([stats.catch(() => {
+    if (version === statsVersion) $("[data-stats]").textContent = "Could not load totals. Refresh to try again.";
+  }), loadList()]);
 }
 
 list.addEventListener("click", async (event) => {
@@ -352,8 +416,8 @@ filters.addEventListener("submit", (e) => {
   e.preventDefault();
   loadList();
 });
-pStatus.addEventListener("change", loadList);
-gStatus.addEventListener("change", loadList);
+pStatus.addEventListener("change", () => loadList());
+gStatus.addEventListener("change", () => loadList());
 
 $("[data-google]").addEventListener("click", async () => {
   showError(signinError, "");
@@ -368,19 +432,32 @@ $("[data-google]").addEventListener("click", async () => {
 });
 $("[data-signout]").addEventListener("click", () => signOutAdmin());
 
+let authVersion = 0;
 onUser(async (user) => {
+  const version = ++authVersion;
   if (!user) {
+    listVersion++;
+    statsVersion++;
+    list.replaceChildren();
+    $("[data-stats]").replaceChildren();
+    $("[data-who]").textContent = "";
+    qInput.value = "";
+    profileRows = [];
+    grievanceRows = [];
+    more.hidden = true;
     signinView.hidden = false;
     dashView.hidden = true;
     return;
   }
   try {
     const { email } = await convex<{ email: string }>("query", "admin:me", {});
+    if (version !== authVersion) return;
     $("[data-who]").textContent = email;
     signinView.hidden = true;
     dashView.hidden = false;
     refresh();
   } catch (err) {
+    if (version !== authVersion) return;
     await signOutAdmin();
     showError(signinError, (err as Error).message);
   }

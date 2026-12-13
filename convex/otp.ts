@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { action, type ActionCtx } from "./_generated/server";
+import { action, internalMutation, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { MSG, assertServer, fail, hashKey, normalizeIndianMobile, rateLimiter, type LimitName } from "./lib";
 import { devMode, verifiedPhone } from "./firebase";
@@ -12,15 +12,42 @@ export async function consumeLimits(
   ctx: ActionCtx,
   limits: { name: LimitName; key?: string }[],
 ): Promise<LimitName | null> {
-  for (const { name, key } of limits) {
-    const { ok } = await rateLimiter.check(ctx, name, { key });
-    if (!ok) return name;
-  }
-  for (const { name, key } of limits) {
-    await rateLimiter.limit(ctx, name, { key });
-  }
-  return null;
+  return ctx.runMutation(internal.otp.reserve, { limits });
 }
+
+// Keep the checks and updates in one transaction, including concurrent clicks.
+const limitArgs = { limits: v.array(v.object({ name: v.string(), key: v.optional(v.string()) })) };
+const DAY = 24 * 60 * 60 * 1000;
+
+export const reserve = internalMutation({
+  args: limitArgs,
+  handler: async (ctx, { limits }): Promise<LimitName | null> => {
+    for (const { name, key } of limits) {
+      if (!(await rateLimiter.check(ctx, name as LimitName, { key })).ok) return name as LimitName;
+    }
+    for (const { name, key } of limits) {
+      if (!(await rateLimiter.limit(ctx, name as LimitName, { key })).ok) return name as LimitName;
+    }
+    // The limiter replenishes allowances but keeps keyed rows unless explicitly reset.
+    const keyed = limits.filter((limit) => limit.key);
+    if (keyed.length) await ctx.scheduler.runAfter(DAY, internal.otp.expireInactive, { limits: keyed });
+    return null;
+  },
+});
+
+export const expireInactive = internalMutation({
+  args: limitArgs,
+  handler: async (ctx, { limits }) => {
+    for (const { name, key } of limits) {
+      if (!key) continue;
+      const { ts } = await rateLimiter.getValue(ctx, name as LimitName, { key });
+      // A more recent request schedules its own cleanup. Never reset an active window.
+      if (ts > 0 && ts <= Date.now() - 2 * 60 * 60 * 1000) {
+        await rateLimiter.reset(ctx, name as LimitName, { key });
+      }
+    }
+  },
+});
 
 /** Rate-limits and checks the Firebase ID token for a phone. Shared by profile submit and delete. */
 export async function verifyPhone(ctx: ActionCtx, phone: string, ip: string, idToken: string) {
@@ -65,7 +92,7 @@ export const send = action({
 
     return {
       ok: true,
-      message: MSG.sent,
+      message: "", // Only the browser knows whether Firebase actually accepted the SMS.
       phone,
       dev: devMode(),
       ...(args.purpose === "profile" && existing ? { warning: MSG.profileExists } : {}),

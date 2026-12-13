@@ -38,7 +38,7 @@
     <section class="page-head"><div class="eyebrow">PRIVATE WORKSPACE</div><h1>Admin <em>sign in.</em></h1><p>Manage profiles and complaints. Only approved Google accounts can sign in.</p></section>
     <div class="form-card narrow">
       <button class="button" type="button" data-google>Sign in with Google <span>→</span></button>
-      <p class="admin-error" data-signin-error hidden></p>
+      <p class="admin-error" role="alert" data-signin-error hidden></p>
     </div>
   </section>
 
@@ -53,13 +53,14 @@
       <button type="button" role="tab" data-tab="grievances" aria-selected="false">Complaints</button>
     </div>
     <form class="admin-filters" data-filters>
-      <input type="search" name="q" placeholder="Search name, phone, city, job…" autocomplete="off">
-      <select name="status" data-status-profiles><option value="all">All profiles</option><option value="published">Published</option><option value="hidden">Hidden</option></select>
-      <select name="gstatus" data-status-grievances hidden><option value="open">Open</option><option value="all">All complaints</option><option value="received">Received</option><option value="in_review">In review</option><option value="resolved">Resolved</option><option value="rejected">Closed</option></select>
+      <input type="search" aria-label="Search records" name="q" placeholder="Search name, phone, city, job…" autocomplete="off">
+      <select name="status" aria-label="Profile status" data-status-profiles><option value="all">All profiles</option><option value="published">Published</option><option value="hidden">Hidden</option></select>
+      <select name="gstatus" aria-label="Complaint status" data-status-grievances hidden><option value="open">Open</option><option value="all">All complaints</option><option value="received">Received</option><option value="in_review">In review</option><option value="resolved">Resolved</option><option value="rejected">Closed</option></select>
       <button class="button" type="submit">Search</button>
       <button class="button" type="button" data-new>+ New profile</button>
     </form>
-    <p class="admin-error" data-error hidden></p>
+    <p class="admin-error" role="alert" data-error hidden></p>
     <div class="admin-list" data-list></div>
+    <button class="button" type="button" data-more hidden>Load more</button>
   </section>
 </main><!--footer--><script type="module" src="/src/pages/admin.ts"></script></body></html>

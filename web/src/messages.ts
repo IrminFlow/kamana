@@ -19,7 +19,10 @@ const HINDI: Record<string, string> = {
   "Please choose your state.": "कृपया अपना राज्य चुनें।",
   "Please choose your city.": "कृपया अपना शहर चुनें।",
   "Please enter a valid 6-digit PIN code.": "कृपया 6 अंकों का सही पिन कोड दर्ज करें।",
-  "Please choose your job profile.": "कृपया अपनी कार्य-प्रोफ़ाइल चुनें।",
+  "SMS verification is temporarily unavailable. Please contact info@kamana.in or try again later.": "SMS सत्यापन अभी उपलब्ध नहीं है। कृपया info@kamana.in पर संपर्क करें या बाद में फिर प्रयास करें।",
+  "The browser check failed. Reload this page and try again.": "ब्राउज़र की जाँच पूरी नहीं हुई। पेज फिर से खोलकर प्रयास करें।",
+  "Please agree to display your contact details.": "कृपया अपना संपर्क विवरण दिखाने की सहमति दें।",
+  "Please enter your trade or job profile.": "कृपया अपनी कार्य-प्रोफ़ाइल चुनें।",
   "Please enter a valid email address.": "कृपया सही ईमेल पता दर्ज करें।",
   "Please wait…": "कृपया प्रतीक्षा करें…",
   "Could not connect. Please try again.": "संपर्क नहीं हो सका। कृपया फिर प्रयास करें।",
@@ -28,3 +31,38 @@ const HINDI: Record<string, string> = {
 const FALLBACK = "कृपया ऊपर दिए निर्देश के अनुसार फिर प्रयास करें।";
 
 export const bilingual = (en: string) => `${en} / ${HINDI[en] || FALLBACK}`;
+
+/** Maps Firebase error codes to our user-facing messages (see convex/lib.ts MSG). */
+export function firebaseMessage(err: unknown): string {
+  const code = (err as { code?: string })?.code ?? "";
+  switch (code) {
+    case "auth/billing-not-enabled":
+    case "auth/operation-not-allowed":
+    case "auth/app-not-authorized":
+    case "auth/unauthorized-domain":
+    case "auth/invalid-api-key":
+      console.warn("Firebase auth error", code);
+      return "SMS verification is temporarily unavailable. Please contact info@kamana.in or try again later.";
+    case "auth/captcha-check-failed":
+    case "auth/invalid-app-credential":
+    case "auth/missing-app-credential":
+      return "The browser check failed. Reload this page and try again.";
+    case "auth/invalid-verification-code":
+    case "auth/missing-verification-code":
+      return "That code was not accepted. Check it and try again.";
+    case "auth/code-expired":
+    case "auth/session-expired":
+      return "Request a code for this number, then enter it here.";
+    case "auth/too-many-requests":
+    case "auth/quota-exceeded":
+      return "Too many code requests. Please try again later.";
+    case "auth/invalid-phone-number":
+    case "auth/missing-phone-number":
+      return "Enter a valid 10-digit Indian mobile number.";
+    case "auth/network-request-failed":
+      return "We could not reach the SMS service. Please try again shortly.";
+    default:
+      console.warn("Firebase auth error", code || "unknown");
+      return "The SMS provider could not complete this request. Please try again.";
+  }
+}

@@ -6,7 +6,7 @@
         <label>City / शहर (optional / वैकल्पिक)<select data-city name="city" data-placeholder="Any city / कोई भी शहर" data-placeholder-ready="Any city / कोई भी शहर"><option value="">Any city / कोई भी शहर</option></select></label>
         <input type="hidden" name="location_mode" data-location-mode value="city">
         <label class="conditional" data-city-other-wrap>Enter city<input name="city_other" value="" placeholder="Type a city"></label>
-        <label class="conditional" data-pincode-wrap>PIN code<input name="pincode" value="" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit PIN code"></label>
+        <label class="conditional" data-pincode-wrap>PIN code<input name="pincode" value="" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" placeholder="6-digit PIN code"></label>
         <div class="search-profession-row">
           <div class="profession-field">
             <label>Trade / Job Profile<input data-profession-search name="q" value="" type="text" maxlength="120" autocomplete="off" aria-autocomplete="list" aria-controls="profession-suggestions" aria-expanded="false" aria-describedby="search-help" placeholder="e.g. Electrician, Tailor / जैसे बिजली मिस्त्री, दर्जी"></label>

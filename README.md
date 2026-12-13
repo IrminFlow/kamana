@@ -1,55 +1,34 @@
 # Kamana
 
-Same interface as the original kamana.in, rebuilt on Vite + Convex + Vercel.
-See [docs/PLAN.md](docs/PLAN.md) for the architecture and rules.
+[Kamana](https://kamana.in) is a bilingual employment directory. Applicants verify an Indian mobile number and agree to publish their contact details. Employers search by state, optional city or PIN, and trade or job. The [architecture notes](docs/PLAN.md) describe the data model and limits.
 
-```
-web/            pages (one index.html per route) + browser TypeScript in web/src
-web/public/     original stylesheet, font and data files, served at /static
-api/            Vercel functions (send-otp, profile, delete-profile, grievance)
-lib/server.ts   shared proxy: same-origin check, client IP, server secret → Convex
-convex/         schema, functions, rate limits, Firebase token check, Resend
-reference/      snapshot of the old site (HTML, CSS, JS, screenshots); not deployed
-```
+| Directory | Purpose |
+| --- | --- |
+| `web/` | Vite pages, TypeScript forms, styles and lookup data |
+| `api/`, `lib/server.ts` | Vercel HTTP routes for public writes |
+| `convex/` | Data, search, verification, admin, scheduled reports and email |
+| `tests/` | Isolated Convex and DOM tests |
+| `reference/` | Historic design references excluded from Vercel |
 
-## Run locally
+## Local development
 
-```bash
-npm install
-npx convex dev        # terminal 1: Convex backend, pushes functions on save
-npm run dev           # terminal 2: http://localhost:5173 (also serves /api)
-```
+Use Node 26, run `npm ci`, then start `npm run dev:convex` and `npm run dev` in separate terminals.
+Set `VITE_CONVEX_URL` and `CONVEX_URL` to the same development deployment in `.env.local`. Set a development-only `SERVER_SECRET` of at least 32 characters locally and in that Convex deployment.
 
-On the dev deployment set `OTP_DEV_MODE=true` (`npx convex env set OTP_DEV_MODE true`):
-Firebase is skipped (no SMS) and the code `000000` is accepted.
+Only on an isolated development deployment, setting `OTP_DEV_MODE=true` enables the local test code `000000`. Production must use Firebase. Firebase phone sign-in requires an authorized domain, Phone enabled, an SMS policy allowing India, and active Google Cloud billing. The Vercel OTP route only validates the request. The browser then calls Firebase to send the SMS.
 
-`.env.local` needs `VITE_CONVEX_URL`, `CONVEX_URL` (same URL) and `SERVER_SECRET`
-(must equal the Convex `SERVER_SECRET`).
+## Operations
 
-## Admin
+Use [the admin dashboard](https://kamana.in/admin) with a verified Google account listed in the production Convex setting `ADMIN_EMAILS`. The dashboard supports profile creation, editing, visibility and deletion. Complaints have a status, a public tracking note and a separate option to email updates. Check open complaints daily, including when notifications are unavailable. The site promises acknowledgement within 48 hours and aims to resolve complaints within one month.
 
-There is no admin UI. Open the Convex dashboard → Data:
+Convex schedules a report for 00:10 India time covering the previous calendar day, including days with no new profiles. It uses `REPORT_INBOX` or the team mailbox by default. Treat the report as personal data.
 
-- `profiles`: everyone who applied. Set `status` to `hidden` to take a profile down, or delete the row.
-- `grievances`: complaints. Change `status` (`received`, `in_review`, `resolved`, `rejected`) and
-  `resolutionNote`; the tracking page shows them.
+## Build and release
 
-## Deploy
+1. Run `npm run typecheck`, `npm test` and `npm run build`. The automated tests use synthetic data and mock external delivery.
+2. Verify the linked Vercel team and project before a production deployment. Vercel runs the Convex deployment and Vite build together via `vercel.json`. A Git push alone does not guarantee a release.
+3. Run `npm run check:live` after release. It checks the production pages, assets, validation and read queries with no SMS, email or record creation. Separately verify real SMS, admin sign-in and email receipt with authorized accounts.
 
-Convex production env vars: `SERVER_SECRET`, `FIREBASE_PROJECT_ID`, `RESEND_API_KEY`, `MAIL_FROM` (e.g. `Kamana <noreply@kamana.in>`),
-`GRIEVANCE_INBOX` (e.g. `info@kamana.in`), optional `SITE_URL`.
-Never set `OTP_DEV_MODE` on production.
+Vercel needs `CONVEX_DEPLOY_KEY`, `CONVEX_URL`, `SERVER_SECRET` and the public web configuration `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID` and `VITE_FIREBASE_APP_ID`. The build injects `VITE_CONVEX_URL`.
 
-Vercel env vars: `CONVEX_DEPLOY_KEY` (production deploy key), `CONVEX_URL`
-(the production `.convex.cloud` URL), `SERVER_SECRET`, and the four public `VITE_FIREBASE_*` values
-from the Firebase web app config.
-
-Firebase setup: Authentication → Sign-in method → Phone (enable); Settings → Authorized domains
-(add kamana.in and the Vercel domain); SMS region policy → allow India only; Blaze plan for SMS.
-The Vercel build runs `convex deploy`, which pushes functions and injects `VITE_CONVEX_URL`.
-
-## Daily profile report
-
-Convex (`convex/crons.ts`) emails a list of the profiles added the previous day (India time)
-at 12:10 a.m. IST, also on days with no new profiles. It goes to `REPORT_INBOX`, or
-`info@kamana.in` if that is not set, and needs `RESEND_API_KEY` and a verified `MAIL_FROM`.
+Convex needs the matching `SERVER_SECRET`, `FIREBASE_PROJECT_ID`, `ADMIN_EMAILS`, `RESEND_API_KEY`, `MAIL_FROM` and `GRIEVANCE_INBOX`. Optional settings are `SITE_URL` and `REPORT_INBOX`. Keep `OTP_DEV_MODE` and `RESEND_TEST_MODE` off in production.

@@ -55,6 +55,20 @@ function card(r: Profile) {
   );
 }
 
+async function search(related: boolean) {
+  type Batch = { results: Profile[]; cursor: string | null };
+  const results: Profile[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: Batch = await convexQuery<Batch>("profiles:searchPage", {
+      state, city, pincode, profession, related, cursor,
+    });
+    results.push(...page.results);
+    cursor = page.cursor;
+  } while (cursor && results.length < 60);
+  return results.slice(0, 60);
+}
+
 async function render() {
   if (!state) return;
   const pill = [state, profession, city || (pincode && `PIN ${pincode}`)].filter(Boolean).join(" · ");
@@ -67,13 +81,16 @@ async function render() {
       : `<h2>${count} professional${count === 1 ? "" : "s"} found</h2>`) +
     `</div><span class="filter-pill">${escapeHtml(pill)}</span></section>`;
 
+  const loading = document.createElement("p");
+  loading.setAttribute("role", "status");
+  loading.textContent = "Searching…";
+  main.appendChild(loading);
   let results: Profile[];
   try {
-    const filters = { state, city, pincode, profession };
-    results = await convexQuery<Profile[]>("profiles:search", filters);
+    results = await search(false);
     // Nothing matched the typed job: show related jobs in the same place instead.
     if (profession && results.length === 0) {
-      results = await convexQuery<Profile[]>("profiles:search", { ...filters, related: true });
+      results = await search(true);
       related = results.length > 0;
     }
   } catch {
@@ -82,6 +99,8 @@ async function render() {
       `<div class="empty"><span>⌕</span><h3>Could not load profiles</h3><p>Please check your connection and try again.</p></div>`,
     );
     return;
+  } finally {
+    loading.remove();
   }
   main.insertAdjacentHTML(
     "beforeend",

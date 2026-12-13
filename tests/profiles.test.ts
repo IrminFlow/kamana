@@ -89,7 +89,7 @@ describe("re-submitting a profile", () => {
       name: "New Name", state: "Delhi", city: "New Delhi", job_profile: "", profession: "Driver", phone: "9000000001",
     });
     if (!parsed.ok) throw new Error(parsed.message);
-    expect(await t.mutation(internal.profiles.upsert, { profile: parsed.profile })).toBe(true);
+    expect(await t.mutation(internal.profiles.upsert, { profile: parsed.profile })).toEqual({ replaced: true, hidden: true });
 
     const rows = await t.run((ctx) => ctx.db.query("profiles").collect());
     expect(rows).toHaveLength(1);
@@ -100,7 +100,7 @@ describe("re-submitting a profile", () => {
 
     const fresh = parseApplication({ name: "B", state: "Delhi", city: "New Delhi", job_profile: "", profession: "Cook", phone: "9000000003" });
     if (!fresh.ok) throw new Error(fresh.message);
-    expect(await t.mutation(internal.profiles.upsert, { profile: fresh.profile })).toBe(false);
+    expect(await t.mutation(internal.profiles.upsert, { profile: fresh.profile })).toEqual({ replaced: false, hidden: false });
   });
 });
 

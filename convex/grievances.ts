@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { Resend } from "@convex-dev/resend";
-import { action, internalMutation, query } from "./_generated/server";
+import { action, internalMutation, query, type MutationCtx } from "./_generated/server";
 import { components, internal } from "./_generated/api";
 import { EMAIL_RE, MSG, assertServer, clean, fail, hashKey, normalizeIndianMobile } from "./lib";
 import { consumeLimits } from "./otp";
@@ -81,6 +81,15 @@ export const submit = action({
   },
 });
 
+// A notification problem must not roll back an otherwise valid complaint.
+async function queueNotice(ctx: MutationCtx, mail: { from: string; to: string; subject: string; text: string; replyTo?: string[] }) {
+  try {
+    await resend.sendEmail(ctx, mail);
+  } catch {
+    console.error("Could not queue complaint email. Review open complaints in the admin dashboard.");
+  }
+}
+
 export const create = internalMutation({
   args: {
     name: v.string(),
@@ -100,7 +109,7 @@ export const create = internalMutation({
 
     if (process.env.RESEND_API_KEY && process.env.MAIL_FROM) {
       const site = process.env.SITE_URL ?? "https://kamana.in";
-      await resend.sendEmail(ctx, {
+      await queueNotice(ctx, {
         from: process.env.MAIL_FROM,
         to: args.email,
         subject: `We received your complaint (${ticket})`,
@@ -113,7 +122,7 @@ export const create = internalMutation({
       });
       const inbox = process.env.GRIEVANCE_INBOX;
       if (inbox) {
-        await resend.sendEmail(ctx, {
+        await queueNotice(ctx, {
           from: process.env.MAIL_FROM,
           to: inbox,
           replyTo: [args.email],

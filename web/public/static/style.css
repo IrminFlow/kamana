@@ -207,3 +207,9 @@ body:has(.job-application-form) main{padding-top:4px}
 @media(max-width:380px){
   .search-profession-row .button span,.job-application-form .otp-submit-row .button span{display:none}
 }
+
+[hidden]{display:none!important}
+.job-application-form .form-grid label.contact-consent{display:flex;flex-direction:row;align-items:flex-start;gap:10px;line-height:1.5;font-size:14px;cursor:pointer}
+.job-application-form .form-grid .contact-consent input{flex:0 0 20px;width:20px;height:20px;min-height:20px;margin:1px 0;padding:0;appearance:auto;accent-color:var(--green)}
+button:disabled{cursor:wait;opacity:.7}
+.otp-message,.profile,.admin-card,.filter-pill,.results-head h2,.policy-card{overflow-wrap:anywhere}
